@@ -1,5 +1,9 @@
 # Change Log for spellcheck-github-actions
 
+## `1.0.1`, 2026-12-01, bug fix release, update recommended
+
+- Pinned the Docker image referenced in `action.yml` by digest (`jonasbn/github-action-spellcheck:1.0.0@sha256:18d7bd36dc8c7dfa4108de91fd3d6af0710f92d40184e51bed3e18866909275a`), so tools like [GitHub Actions lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) can verify the action's container image did not change between runs. The underlying image is unchanged from `1.0.0`. Reported by @martincostello via issue [#437](https://github.com/rojopolis/spellcheck-github-actions/issues/437).
+
 ## `1.0.0`, 2026-11-25, stability milestone release, update not required
 
 - This release marks the action's inputs and behavior as stable: from `1.0.0` onward this project follows semantic versioning, and a breaking change to the action's inputs or behavior will bump the major version. There is no functional change to the action itself in this release.
