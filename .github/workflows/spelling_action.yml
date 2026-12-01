@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Spellcheck
-        uses: rojopolis/spellcheck-github-actions@b7633f9dbd9aac05cfbebb5c5f06f66cfdafe01c # v0.71.0
+        uses: rojopolis/spellcheck-github-actions@78be9dbb78217f6319c989414ffa21aae05abf37 # v1.0.1
         with:
           source_files: README.md CHANGELOG.md
           task_name: Markdown
