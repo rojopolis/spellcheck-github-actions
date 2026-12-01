@@ -74,6 +74,22 @@ ok(
     !action_yml_image_pinned_by_digest("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0'\n"),
     'a plain, undigested image reference is not pinned'
 );
+ok(
+    !action_yml_image_pinned_by_digest("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:a'\n"),
+    'a truncated, non-64-character digest is not treated as pinned'
+);
+is(
+    action_yml_image_version("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:a'\n"),
+    undef,
+    'a truncated digest also fails version extraction, rather than being read as unpinned'
+);
+ok(
+    !action_yml_image_pinned_by_digest(
+        "  # image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:" . ('a' x 64) . "'\n"
+        . "  image: 'docker://jonasbn/github-action-spellcheck:1.0.0'\n"
+    ),
+    'a digest-pinned reference in a comment does not count when the active image line is unpinned'
+);
 
 # run_or_die
 is(run_or_die('true'), 1, 'run_or_die returns true on success');

@@ -113,15 +113,28 @@ sub targets_for {
     return @targets;
 }
 
+sub action_yml_image_reference {
+    my ($content) = @_;
+    # Anchored to the active `image:` line itself (not just any matching
+    # substring in the file), so a commented-out or example reference
+    # elsewhere in action.yml can't be mistaken for the real one.
+    my (undef, $image) = $content =~ m{^\s*image:\s*(['"])(docker://jonasbn/github-action-spellcheck:[^'"]+)\1\s*$}m;
+    return $image;
+}
+
 sub action_yml_image_version {
     my ($content) = @_;
-    my ($version) = $content =~ m{docker://jonasbn/github-action-spellcheck:(\d+\.\d+\.\d+)(?:\@sha256:[0-9a-f]+)?};
+    my $image = action_yml_image_reference($content);
+    return unless defined $image;
+    my ($version) = $image =~ m{^docker://jonasbn/github-action-spellcheck:(\d+\.\d+\.\d+)(?:\@sha256:[0-9a-f]{64})?$};
     return $version;
 }
 
 sub action_yml_image_pinned_by_digest {
     my ($content) = @_;
-    return $content =~ m{docker://jonasbn/github-action-spellcheck:\d+\.\d+\.\d+\@sha256:[0-9a-f]+} ? 1 : 0;
+    my $image = action_yml_image_reference($content);
+    return 0 unless defined $image;
+    return $image =~ m{\@sha256:[0-9a-f]{64}$} ? 1 : 0;
 }
 
 sub main {
