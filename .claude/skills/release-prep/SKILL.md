@@ -10,7 +10,7 @@ Args: VERSION (e.g. 0.61.0)
 
 Steps:
 
-1. Decide whether this release changes the Docker image's content (a Dockerfile/dependency change) or is action-metadata-only (e.g. a version-number-only release like `1.0.1`).
+1. Decide whether this release changes the Docker image's content (a change to the `Dockerfile`, to the apt/pip dependencies, or to any file the `Dockerfile` `COPY`s into the image: `entrypoint.sh`, `requirements.txt`, `constraint.txt`, `spellcheck.yaml`, `pwc.py`, `check_wordlists.py`, `summarize.py`) or is action-metadata-only (e.g. a version-number-only release like `1.0.1`).
 
 2. Check `CHANGELOG.md` for an entry matching `$VERSION`. If none exists, warn and stop — ask the user to add a changelog entry before continuing. Do this **before** step 3: `--build-only` below already pushes the version-specific image tag to Docker Hub, so an abandoned release past this point leaves a visible (though not floating-tag-moving) image behind even though the release-prep PR was never merged.
 
