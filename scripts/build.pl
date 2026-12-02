@@ -185,29 +185,71 @@ sub docker_image_digest {
     return $digest;
 }
 
-sub main {
-    my (@args) = @_;
-
-    my $skip_docker = 0;
-    @args = grep { $_ eq '--skip-docker' ? do { $skip_docker = 1; 0 } : 1 } @args;
-    my ($version) = @args;
-
-    if (not $version) {
-        die 'Usage build.pl [--skip-docker] <version>';
-    }
-
-    validate_version_format($version);
+sub build_only_release {
+    my ($version) = @_;
 
     if (not -f 'Dockerfile') {
-        die 'No Dockerfile found';
+        die "No Dockerfile found\n";
     }
 
+    run_or_die('docker buildx version >/dev/null');
+
+    my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
+    unless (dockerhub_login_configured($docker_config)) {
+        die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
+    }
+
+    # Fetch tags first: the latest-vs-backport decision below must see every
+    # release across every major, not just whatever this clone last fetched.
+    run_or_die('git fetch --tags origin');
+    my @all_tags = split /\n/, capture_or_die('git tag --list');
+    my @targets = targets_for($version, @all_tags);
+
+    say 'Building Docker images for amd64 architecture';
+
+    my $counter = 0;
+    my $total = scalar @targets;
+
+    foreach my $target (@targets) {
+        say "Building $target ($counter/$total)";
+        run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
+        $counter++;
+    }
+
+    $counter = 0;
+
+    say "Pushing Docker images to DockerHub";
+    foreach my $target (@targets) {
+        say "Pushing $target ($counter/$total)";
+        run_or_die "docker push jonasbn/github-action-spellcheck:$target";
+        $counter++;
+    }
+
+    # dockerhub_login_configured only confirms a credential helper or stored
+    # token is present above - a stored token can still be expired. The
+    # authoritative enforcement is the exit-code-checked docker push itself
+    # (run_or_die) plus this post-push registry check, not the preflight.
+    say 'Verifying pushed tags are visible on Docker Hub';
+    foreach my $target (@targets) {
+        run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
+    }
+
+    my $digest = docker_image_digest("jonasbn/github-action-spellcheck:$version");
+    say "Image digest for $version: $digest";
+    say "action.yml image reference: docker://jonasbn/github-action-spellcheck:$version\@$digest";
+
+    return;
+}
+
+sub tag_and_publish_release {
+    my ($version) = @_;
+
     if (not -e '/opt/homebrew/bin/gh') {
-        die 'No gh found';
+        die "No gh found\n";
     }
 
     if (not -f 'action.yml') {
-        die 'No action.yml found';
+        die "No action.yml found\n";
     }
 
     open my $fh, '<', 'action.yml';
@@ -216,70 +258,21 @@ sub main {
 
     my $image_version = action_yml_image_version($action_yml);
 
-    if ($skip_docker) {
-        # --skip-docker releases the action (git tag + GitHub release) while
-        # reusing an already-published image, e.g. action.yml was pinned to
-        # an older version's digest rather than a freshly built one - see
-        # issue #439 for why building a new image per release isn't always
-        # possible to do in that order.
-        if (not defined $image_version) {
-            die "Could not find a jonasbn/github-action-spellcheck image reference in action.yml\n";
-        }
-        if (not action_yml_image_pinned_by_digest($action_yml)) {
-            die "--skip-docker requires action.yml's image to be pinned by digest (no new image is being built for $version)\n";
-        }
-        say "Skipping Docker build/push: action.yml already pins jonasbn/github-action-spellcheck:$image_version by digest";
+    # Reuses an already-published image, e.g. action.yml was pinned to an
+    # older version's digest rather than a freshly built one - see issue
+    # #439 for why building a new image per release isn't always possible
+    # to do in that order.
+    if (not defined $image_version) {
+        die "Could not find a jonasbn/github-action-spellcheck image reference in action.yml\n";
     }
-    elsif (not defined $image_version or $image_version ne $version) {
-        die "Version in action.yml does not match: $version";
+    if (not action_yml_image_pinned_by_digest($action_yml)) {
+        die "--skip-docker requires action.yml's image to be pinned by digest (no new image is being built for $version)\n";
     }
+    say "Skipping Docker build/push: action.yml already pins jonasbn/github-action-spellcheck:$image_version by digest";
 
     say "Releasing version: $version";
 
-    # Fetch tags first: the latest-vs-backport decision below must see every
-    # release across every major, not just whatever this clone last fetched.
     run_or_die('git fetch --tags origin');
-    my @all_tags = split /\n/, capture_or_die('git tag --list');
-
-    unless ($skip_docker) {
-        my @targets = targets_for($version, @all_tags);
-
-        run_or_die('docker buildx version >/dev/null');
-
-        my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
-        unless (dockerhub_login_configured($docker_config)) {
-            die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
-        }
-
-        say 'Building Docker images for amd64 architecture';
-
-        my $counter = 0;
-        my $total = scalar @targets;
-
-        foreach my $target (@targets) {
-            say "Building $target ($counter/$total)";
-            run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
-            $counter++;
-        }
-
-        $counter = 0;
-
-        say "Pushing Docker images to DockerHub";
-        foreach my $target (@targets) {
-            say "Pushing $target ($counter/$total)";
-            run_or_die "docker push jonasbn/github-action-spellcheck:$target";
-            $counter++;
-        }
-
-        # dockerhub_login_configured only confirms a credential helper or stored
-        # token is present above - a stored token can still be expired. The
-        # authoritative enforcement is the exit-code-checked docker push itself
-        # (run_or_die) plus this post-push registry check, not the preflight.
-        say 'Verifying pushed tags are visible on Docker Hub';
-        foreach my $target (@targets) {
-            run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
-        }
-    }
 
     # Updating the floating major-version tag (v0, v1, ...)
     my $floating_tag = floating_tag_name($version);
@@ -309,6 +302,30 @@ sub main {
     say 'Creating release on GitHub with auto generated release notes and discussion';
     my $release_target = current_commit();
     run_or_die "gh release create $version --target $release_target --discussion-category 'General' --generate-notes";
+
+    return;
+}
+
+sub main {
+    my (@args) = @_;
+
+    my ($build_only, $skip_docker, @rest) = parse_build_flags(@args);
+    validate_build_mode($build_only, $skip_docker);
+
+    my ($version) = @rest;
+
+    if (not $version) {
+        die "Usage: build.pl --build-only|--skip-docker <version>\n";
+    }
+
+    validate_version_format($version);
+
+    if ($build_only) {
+        build_only_release($version);
+    }
+    else {
+        tag_and_publish_release($version);
+    }
 
     exit 0;
 }
