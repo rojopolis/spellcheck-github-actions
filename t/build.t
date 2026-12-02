@@ -40,6 +40,18 @@ ok(is_new_latest('0.71.0', qw(0.71.0)), 're-releasing the current latest version
 ok(!is_new_latest('1.5.0', qw(0.71.0 1.4.0 2.0.0)), 'a mid-major backport released after a newer major is not latest');
 ok(is_new_latest('2.1.0', qw(0.71.0 1.4.0 2.0.0)), 'a genuinely newer release across three majors is latest');
 
+# floating_targets_for
+is_deeply(
+    [ floating_targets_for('1.0.0', qw(0.71.0 0.70.0 v0)) ],
+    [ 'v1', 'latest' ],
+    'floating targets exclude the version tag; latest included for a new highest release',
+);
+is_deeply(
+    [ floating_targets_for('0.72.0', qw(0.71.0 1.0.0 v0 v1)) ],
+    ['v0'],
+    'floating targets for a backport never include latest',
+);
+
 # targets_for
 is_deeply(
     [ targets_for('1.0.0', qw(0.71.0 0.70.0 v0)) ],

@@ -113,6 +113,13 @@ sub targets_for {
     return @targets;
 }
 
+sub floating_targets_for {
+    my ($version, @all_tags) = @_;
+    # The floating Docker tags (vN, and latest where applicable) are the
+    # targets_for() list minus the version-specific tag itself.
+    return grep { $_ ne $version } targets_for($version, @all_tags);
+}
+
 sub action_yml_image_reference {
     my ($content) = @_;
     # Anchored to the active `image:` line itself (not just any matching
@@ -197,13 +204,7 @@ sub docker_image_digest {
     return $digest;
 }
 
-sub build_only_release {
-    my ($version) = @_;
-
-    if (not -f 'Dockerfile') {
-        die "No Dockerfile found\n";
-    }
-
+sub docker_preflight {
     run_or_die('docker buildx version >/dev/null');
 
     my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
@@ -211,11 +212,22 @@ sub build_only_release {
         die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
     }
 
-    # Fetch tags first: the latest-vs-backport decision below must see every
-    # release across every major, not just whatever this clone last fetched.
-    run_or_die('git fetch --tags origin');
-    my @all_tags = split /\n/, capture_or_die('git tag --list');
-    my @targets = targets_for($version, @all_tags);
+    return 1;
+}
+
+sub build_only_release {
+    my ($version) = @_;
+
+    if (not -f 'Dockerfile') {
+        die "No Dockerfile found\n";
+    }
+
+    docker_preflight();
+
+    # Only the version-specific tag is pushed here. Floating tags (vN, latest)
+    # are promoted from the pinned digest by --skip-docker at final
+    # publication, so an unreleased or backport build can never move them.
+    my @targets = ($version);
 
     say 'Building Docker images for amd64 architecture';
 
@@ -285,6 +297,20 @@ sub tag_and_publish_release {
     say "Releasing version: $version";
 
     run_or_die('git fetch --tags origin');
+
+    # Promote the floating Docker tags (vN, and latest where this is the
+    # highest release across all majors) from the digest-pinned image, so
+    # they only ever point at an image that is actually being released.
+    docker_preflight();
+    my @all_tags = split /\n/, capture_or_die('git tag --list');
+    my @floating_targets = floating_targets_for($version, @all_tags);
+    (my $pinned_image = action_yml_image_reference($action_yml)) =~ s{^docker://}{};
+    foreach my $target (@floating_targets) {
+        run_or_die("docker buildx imagetools create --tag jonasbn/github-action-spellcheck:$target $pinned_image");
+    }
+    foreach my $target (@floating_targets) {
+        run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
+    }
 
     # Updating the floating major-version tag (v0, v1, ...)
     my $floating_tag = floating_tag_name($version);

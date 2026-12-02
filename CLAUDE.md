@@ -130,11 +130,11 @@ The Docker image is published via the `docker-build.yml` workflow on push to `ma
 
 **Always use the release-prep skill** (`.claude/skills/release-prep/SKILL.md`) when preparing a release. The skill has `disable-model-invocation: true` — it cannot be called via the Skill tool; follow its steps manually. Key points:
 - `build.pl` requires exactly one of `--build-only`/`--skip-docker`; there is no flagless mode.
-- Verify a `CHANGELOG.md` entry exists for the version before doing anything else — in particular, before `--build-only`, which already pushes floating Docker tags (`vN`, `latest`) to Docker Hub.
-- If the Docker image's content is changing: run `perl scripts/build.pl --build-only $VERSION` *first* — before opening the release-prep PR. It builds and pushes the image, then prints the version's digest. Put that digest into `action.yml`'s `image:` value as part of the PR below. (If the image is unchanged, e.g. a version-number-only release like `1.0.1`, skip this — leave `action.yml`'s `image:` as-is.)
+- Verify a `CHANGELOG.md` entry exists for the version before doing anything else — in particular, before `--build-only`, which already pushes the version-specific image tag to Docker Hub (floating `vN`/`latest` tags are only moved later, by `--skip-docker`).
+- If the Docker image's content is changing: run `perl scripts/build.pl --build-only $VERSION` *first* — before opening the release-prep PR. It builds and pushes only the version-specific image tag (never `vN` or `latest`), then prints the version's digest. Put that digest into `action.yml`'s `image:` value as part of the PR below. (If the image is unchanged, e.g. a version-number-only release like `1.0.1`, skip this — leave `action.yml`'s `image:` as-is.)
 - Update all `uses: rojopolis/spellcheck-github-actions@X.Y.Z` references in `README.md`. Do **not** update `@v0` references — these are floating major-version tags and intentionally unpinned.
 - Open a **PR** for the `action.yml`/`README.md`/`CHANGELOG.md` changes — do not commit directly to `master`.
-- After the PR merges, run `perl scripts/build.pl --skip-docker $VERSION` to tag and publish the release (moves the floating git tag, pushes git tags, creates the GitHub release). It requires `action.yml`'s image to already be digest-pinned, which both cases above satisfy.
+- After the PR merges, run `perl scripts/build.pl --skip-docker $VERSION` to tag and publish the release (promotes the floating Docker tags `vN`/`latest` from the digest-pinned image, moves the floating git tag, pushes git tags, creates the GitHub release). It requires `action.yml`'s image to already be digest-pinned, which both cases above satisfy.
 - Once the release is actually tagged and published (check `gh release list --repo rojopolis/spellcheck-github-actions`), update the wiki's Sunset Schedule Gantt chart (see below).
 
 ### Wiki
