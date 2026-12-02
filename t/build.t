@@ -106,6 +106,21 @@ like($@, qr/exactly one/, 'both flags together dies');
 eval { validate_build_mode(0, 0) };
 like($@, qr/retired/, 'no flags dies, naming the retired default mode');
 
+# extract_digest_from_imagetools_output
+my $digest_a = 'sha256:' . ('a' x 64);
+my $digest_b = 'sha256:' . ('b' x 64);
+is(
+    extract_digest_from_imagetools_output("Name:      docker.io/jonasbn/github-action-spellcheck:1.0.0\nMediaType: application/vnd.docker.distribution.manifest.v2+json\nDigest:    $digest_a\n"),
+    $digest_a,
+    'extracts the top-level Digest line'
+);
+is(
+    extract_digest_from_imagetools_output("Digest:    $digest_a\n\nConfig:\n  Digest: $digest_b\n"),
+    $digest_a,
+    'an indented Digest line under a nested section (e.g. Config) is not mistaken for the top-level one'
+);
+is(extract_digest_from_imagetools_output("Name: x\nMediaType: y\n"), undef, 'returns undef when there is no Digest line');
+
 # run_or_die
 is(run_or_die('true'), 1, 'run_or_die returns true on success');
 

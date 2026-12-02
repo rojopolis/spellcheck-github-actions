@@ -169,6 +169,22 @@ sub validate_build_mode {
     return 1;
 }
 
+sub extract_digest_from_imagetools_output {
+    my ($output) = @_;
+    my ($digest) = $output =~ /^Digest:\s*(sha256:[0-9a-f]{64})\s*$/m;
+    return $digest;
+}
+
+sub docker_image_digest {
+    my ($image) = @_;
+    my $out = capture_or_die("docker buildx imagetools inspect $image");
+    my $digest = extract_digest_from_imagetools_output($out);
+    if (not defined $digest) {
+        die "Could not determine digest for $image\n";
+    }
+    return $digest;
+}
+
 sub main {
     my (@args) = @_;
 
