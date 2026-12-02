@@ -113,11 +113,39 @@ sub targets_for {
     return @targets;
 }
 
+sub action_yml_image_reference {
+    my ($content) = @_;
+    # Anchored to the active `image:` line itself (not just any matching
+    # substring in the file), so a commented-out or example reference
+    # elsewhere in action.yml can't be mistaken for the real one.
+    my (undef, $image) = $content =~ m{^\s*image:\s*(['"])(docker://jonasbn/github-action-spellcheck:[^'"]+)\1\s*$}m;
+    return $image;
+}
+
+sub action_yml_image_version {
+    my ($content) = @_;
+    my $image = action_yml_image_reference($content);
+    return unless defined $image;
+    my ($version) = $image =~ m{^docker://jonasbn/github-action-spellcheck:(\d+\.\d+\.\d+)(?:\@sha256:[0-9a-f]{64})?$};
+    return $version;
+}
+
+sub action_yml_image_pinned_by_digest {
+    my ($content) = @_;
+    my $image = action_yml_image_reference($content);
+    return 0 unless defined $image;
+    return $image =~ m{\@sha256:[0-9a-f]{64}$} ? 1 : 0;
+}
+
 sub main {
-    my ($version) = @_;
+    my (@args) = @_;
+
+    my $skip_docker = 0;
+    @args = grep { $_ eq '--skip-docker' ? do { $skip_docker = 1; 0 } : 1 } @args;
+    my ($version) = @args;
 
     if (not $version) {
-        die 'Usage build.pl <version>';
+        die 'Usage build.pl [--skip-docker] <version>';
     }
 
     validate_version_format($version);
@@ -136,53 +164,73 @@ sub main {
 
     open my $fh, '<', 'action.yml';
     my $action_yml = do { local $/; <$fh> };
-    if ($action_yml !~ m/docker:\/\/jonasbn\/github-action-spellcheck:$version/) {
-        die "Version in action.yml does not match: $version";
-    }
     close $fh;
 
-    say "Building Docker images for version: $version";
+    my $image_version = action_yml_image_version($action_yml);
+
+    if ($skip_docker) {
+        # --skip-docker releases the action (git tag + GitHub release) while
+        # reusing an already-published image, e.g. action.yml was pinned to
+        # an older version's digest rather than a freshly built one - see
+        # issue #439 for why building a new image per release isn't always
+        # possible to do in that order.
+        if (not defined $image_version) {
+            die "Could not find a jonasbn/github-action-spellcheck image reference in action.yml\n";
+        }
+        if (not action_yml_image_pinned_by_digest($action_yml)) {
+            die "--skip-docker requires action.yml's image to be pinned by digest (no new image is being built for $version)\n";
+        }
+        say "Skipping Docker build/push: action.yml already pins jonasbn/github-action-spellcheck:$image_version by digest";
+    }
+    elsif (not defined $image_version or $image_version ne $version) {
+        die "Version in action.yml does not match: $version";
+    }
+
+    say "Releasing version: $version";
 
     # Fetch tags first: the latest-vs-backport decision below must see every
     # release across every major, not just whatever this clone last fetched.
     run_or_die('git fetch --tags origin');
     my @all_tags = split /\n/, capture_or_die('git tag --list');
-    my @targets  = targets_for($version, @all_tags);
 
-    run_or_die('docker buildx version >/dev/null');
+    unless ($skip_docker) {
+        my @targets = targets_for($version, @all_tags);
 
-    my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
-    unless (dockerhub_login_configured($docker_config)) {
-        die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
-    }
+        run_or_die('docker buildx version >/dev/null');
 
-    say 'Building Docker images for amd64 architecture';
+        my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
+        unless (dockerhub_login_configured($docker_config)) {
+            die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
+        }
 
-    my $counter = 0;
-    my $total = scalar @targets;
+        say 'Building Docker images for amd64 architecture';
 
-    foreach my $target (@targets) {
-        say "Building $target ($counter/$total)";
-        run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
-        $counter++;
-    }
+        my $counter = 0;
+        my $total = scalar @targets;
 
-    $counter = 0;
+        foreach my $target (@targets) {
+            say "Building $target ($counter/$total)";
+            run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
+            $counter++;
+        }
 
-    say "Pushing Docker images to DockerHub";
-    foreach my $target (@targets) {
-        say "Pushing $target ($counter/$total)";
-        run_or_die "docker push jonasbn/github-action-spellcheck:$target";
-        $counter++;
-    }
+        $counter = 0;
 
-    # dockerhub_login_configured only confirms a credential helper or stored
-    # token is present above - a stored token can still be expired. The
-    # authoritative enforcement is the exit-code-checked docker push itself
-    # (run_or_die) plus this post-push registry check, not the preflight.
-    say 'Verifying pushed tags are visible on Docker Hub';
-    foreach my $target (@targets) {
-        run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
+        say "Pushing Docker images to DockerHub";
+        foreach my $target (@targets) {
+            say "Pushing $target ($counter/$total)";
+            run_or_die "docker push jonasbn/github-action-spellcheck:$target";
+            $counter++;
+        }
+
+        # dockerhub_login_configured only confirms a credential helper or stored
+        # token is present above - a stored token can still be expired. The
+        # authoritative enforcement is the exit-code-checked docker push itself
+        # (run_or_die) plus this post-push registry check, not the preflight.
+        say 'Verifying pushed tags are visible on Docker Hub';
+        foreach my $target (@targets) {
+            run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
+        }
     }
 
     # Updating the floating major-version tag (v0, v1, ...)

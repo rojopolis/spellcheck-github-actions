@@ -52,6 +52,45 @@ is_deeply(
     'a 0.x backport after 1.0.0 targets itself and v0 only, never latest'
 );
 
+# action_yml_image_version
+is(
+    action_yml_image_version("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0'\n"),
+    '1.0.0',
+    'extracts a plain, undigested version'
+);
+is(
+    action_yml_image_version("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:" . ('a' x 64) . "'\n"),
+    '1.0.0',
+    'extracts the version from a digest-pinned image reference'
+);
+is(action_yml_image_version('no image reference here'), undef, 'returns undef when there is no image reference');
+
+# action_yml_image_pinned_by_digest
+ok(
+    action_yml_image_pinned_by_digest("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:" . ('a' x 64) . "'\n"),
+    'recognizes a digest-pinned image reference'
+);
+ok(
+    !action_yml_image_pinned_by_digest("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0'\n"),
+    'a plain, undigested image reference is not pinned'
+);
+ok(
+    !action_yml_image_pinned_by_digest("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:a'\n"),
+    'a truncated, non-64-character digest is not treated as pinned'
+);
+is(
+    action_yml_image_version("  image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:a'\n"),
+    undef,
+    'a truncated digest also fails version extraction, rather than being read as unpinned'
+);
+ok(
+    !action_yml_image_pinned_by_digest(
+        "  # image: 'docker://jonasbn/github-action-spellcheck:1.0.0\@sha256:" . ('a' x 64) . "'\n"
+        . "  image: 'docker://jonasbn/github-action-spellcheck:1.0.0'\n"
+    ),
+    'a digest-pinned reference in a comment does not count when the active image line is unpinned'
+);
+
 # run_or_die
 is(run_or_die('true'), 1, 'run_or_die returns true on success');
 
