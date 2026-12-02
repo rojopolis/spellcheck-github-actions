@@ -91,6 +91,21 @@ ok(
     'a digest-pinned reference in a comment does not count when the active image line is unpinned'
 );
 
+# parse_build_flags
+is_deeply([ parse_build_flags('--build-only', '1.0.0') ], [ 1, 0, '1.0.0' ], 'parses --build-only and leaves the version in @rest');
+is_deeply([ parse_build_flags('--skip-docker', '1.0.0') ], [ 0, 1, '1.0.0' ], 'parses --skip-docker and leaves the version in @rest');
+is_deeply([ parse_build_flags('1.0.0') ], [ 0, 0, '1.0.0' ], 'no flags leaves both false and the version untouched');
+eval { parse_build_flags('--skip-dcoker', '1.0.0') };
+like($@, qr/Unknown flag/, 'an unrecognized --flag dies instead of being parsed as the version');
+
+# validate_build_mode
+is(validate_build_mode(1, 0), 1, 'build-only alone is valid');
+is(validate_build_mode(0, 1), 1, 'skip-docker alone is valid');
+eval { validate_build_mode(1, 1) };
+like($@, qr/exactly one/, 'both flags together dies');
+eval { validate_build_mode(0, 0) };
+like($@, qr/retired/, 'no flags dies, naming the retired default mode');
+
 # run_or_die
 is(run_or_die('true'), 1, 'run_or_die returns true on success');
 

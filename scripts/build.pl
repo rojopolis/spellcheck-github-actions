@@ -137,6 +137,38 @@ sub action_yml_image_pinned_by_digest {
     return $image =~ m{\@sha256:[0-9a-f]{64}$} ? 1 : 0;
 }
 
+sub parse_build_flags {
+    my (@args) = @_;
+    my ($build_only, $skip_docker) = (0, 0);
+    my @rest;
+    foreach my $arg (@args) {
+        if ($arg eq '--build-only') {
+            $build_only = 1;
+        }
+        elsif ($arg eq '--skip-docker') {
+            $skip_docker = 1;
+        }
+        elsif ($arg =~ /^--/) {
+            die "Unknown flag: $arg\n";
+        }
+        else {
+            push @rest, $arg;
+        }
+    }
+    return ($build_only, $skip_docker, @rest);
+}
+
+sub validate_build_mode {
+    my ($build_only, $skip_docker) = @_;
+    if ($build_only && $skip_docker) {
+        die "Choose exactly one of --build-only or --skip-docker, not both\n";
+    }
+    if (!$build_only && !$skip_docker) {
+        die "build.pl requires exactly one of --build-only or --skip-docker (the old no-flag mode has been retired - see issue #439)\n";
+    }
+    return 1;
+}
+
 sub main {
     my (@args) = @_;
 
