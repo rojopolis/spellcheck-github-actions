@@ -169,6 +169,18 @@ sub validate_build_mode {
     return 1;
 }
 
+sub validate_single_version_arg {
+    my (@rest) = @_;
+    if (not @rest) {
+        die "Usage: build.pl --build-only|--skip-docker <version>\n";
+    }
+    if (@rest > 1) {
+        my @extra = @rest[1 .. $#rest];
+        die "Usage: build.pl --build-only|--skip-docker <version> (got extra argument(s): @extra)\n";
+    }
+    return $rest[0];
+}
+
 sub extract_digest_from_imagetools_output {
     my ($output) = @_;
     my ($digest) = $output =~ /^Digest:\s*(sha256:[0-9a-f]{64})\s*$/m;
@@ -312,11 +324,7 @@ sub main {
     my ($build_only, $skip_docker, @rest) = parse_build_flags(@args);
     validate_build_mode($build_only, $skip_docker);
 
-    my ($version) = @rest;
-
-    if (not $version) {
-        die "Usage: build.pl --build-only|--skip-docker <version>\n";
-    }
+    my $version = validate_single_version_arg(@rest);
 
     validate_version_format($version);
 

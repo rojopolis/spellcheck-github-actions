@@ -106,6 +106,13 @@ like($@, qr/exactly one/, 'both flags together dies');
 eval { validate_build_mode(0, 0) };
 like($@, qr/retired/, 'no flags dies, naming the retired default mode');
 
+# validate_single_version_arg
+is(validate_single_version_arg('1.0.0'), '1.0.0', 'a single version argument is accepted');
+eval { validate_single_version_arg() };
+like($@, qr/Usage/, 'no version argument dies with Usage');
+eval { validate_single_version_arg('1.0.0', '1.0.1') };
+like($@, qr/extra argument/, 'a second positional argument dies instead of being silently dropped');
+
 # extract_digest_from_imagetools_output
 my $digest_a = 'sha256:' . ('a' x 64);
 my $digest_b = 'sha256:' . ('b' x 64);

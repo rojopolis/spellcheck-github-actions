@@ -12,22 +12,22 @@ Steps:
 
 1. Decide whether this release changes the Docker image's content (a Dockerfile/dependency change) or is action-metadata-only (e.g. a version-number-only release like `1.0.1`).
 
-2. If the image is changing, run this now, **before** touching `action.yml` — `action.yml` can only be digest-pinned once the new image has actually been built and pushed:
+2. Check `CHANGELOG.md` for an entry matching `$VERSION`. If none exists, warn and stop — ask the user to add a changelog entry before continuing. Do this **before** step 3: `--build-only` below already pushes images to Docker Hub, including moving the floating `vN`/`latest` tags, so an abandoned release past this point has real, visible side effects even though the release-prep PR was never merged.
+
+3. If the image is changing, run this now, **before** touching `action.yml` — `action.yml` can only be digest-pinned once the new image has actually been built and pushed:
    ```bash
    perl scripts/build.pl --build-only $VERSION
    ```
    This builds and pushes the Docker image (and the floating major tag / `latest` where applicable), then prints the new image's digest and the exact `action.yml` image reference to use. If the image is unchanged, skip this step — `action.yml` keeps whatever digest-pinned reference it already has.
 
-3. Update `action.yml`:
-   - Image changing: set `image:` to the `docker://jonasbn/github-action-spellcheck:$VERSION@sha256:...` reference step 2 printed.
+4. Update `action.yml`:
+   - Image changing: set `image:` to the `docker://jonasbn/github-action-spellcheck:$VERSION@sha256:...` reference step 3 printed.
    - Image unchanged: leave `action.yml`'s `image:` value untouched (it may still reference an older version's digest — that's expected; see the `1.0.1` release for precedent).
 
-4. Update `README.md` - change the referenced use in the various configuration examples to match the new version:
+5. Update `README.md` - change the referenced use in the various configuration examples to match the new version:
    `uses: rojopolis/spellcheck-github-actions@$VERSION`
 
-5. Check `CHANGELOG.md` for an entry matching `$VERSION`. If none exists, warn and stop — ask the user to add a changelog entry before continuing.
-
-6. Create a PR for the changes to `action.yml` (if changed), `README.md`, and the new changelog entry in `CHANGELOG.md`. Wait for the PR to be merged before proceeding.
+6. Create a PR for the changes to `action.yml` (if changed), `README.md`, and the changelog entry in `CHANGELOG.md`. Wait for the PR to be merged before proceeding.
 
 7. On merge, tag and publish the release:
    ```bash
