@@ -113,6 +113,13 @@ sub targets_for {
     return @targets;
 }
 
+sub floating_targets_for {
+    my ($version, @all_tags) = @_;
+    # The floating Docker tags (vN, and latest where applicable) are the
+    # targets_for() list minus the version-specific tag itself.
+    return grep { $_ ne $version } targets_for($version, @all_tags);
+}
+
 sub action_yml_image_reference {
     my ($content) = @_;
     # Anchored to the active `image:` line itself (not just any matching
@@ -137,29 +144,136 @@ sub action_yml_image_pinned_by_digest {
     return $image =~ m{\@sha256:[0-9a-f]{64}$} ? 1 : 0;
 }
 
-sub main {
+sub parse_build_flags {
     my (@args) = @_;
+    my ($build_only, $skip_docker) = (0, 0);
+    my @rest;
+    foreach my $arg (@args) {
+        if ($arg eq '--build-only') {
+            $build_only = 1;
+        }
+        elsif ($arg eq '--skip-docker') {
+            $skip_docker = 1;
+        }
+        elsif ($arg =~ /^--/) {
+            die "Unknown flag: $arg\n";
+        }
+        else {
+            push @rest, $arg;
+        }
+    }
+    return ($build_only, $skip_docker, @rest);
+}
 
-    my $skip_docker = 0;
-    @args = grep { $_ eq '--skip-docker' ? do { $skip_docker = 1; 0 } : 1 } @args;
-    my ($version) = @args;
+sub validate_build_mode {
+    my ($build_only, $skip_docker) = @_;
+    if ($build_only && $skip_docker) {
+        die "Choose exactly one of --build-only or --skip-docker, not both\n";
+    }
+    if (!$build_only && !$skip_docker) {
+        die "build.pl requires exactly one of --build-only or --skip-docker (the old no-flag mode has been retired - see issue #439)\n";
+    }
+    return 1;
+}
 
-    if (not $version) {
-        die 'Usage build.pl [--skip-docker] <version>';
+sub validate_single_version_arg {
+    my (@rest) = @_;
+    if (not @rest) {
+        die "Usage: build.pl --build-only|--skip-docker <version>\n";
+    }
+    if (@rest > 1) {
+        my @extra = @rest[1 .. $#rest];
+        die "Usage: build.pl --build-only|--skip-docker <version> (got extra argument(s): @extra)\n";
+    }
+    return $rest[0];
+}
+
+sub extract_digest_from_imagetools_output {
+    my ($output) = @_;
+    my ($digest) = $output =~ /^Digest:\s*(sha256:[0-9a-f]{64})\s*$/m;
+    return $digest;
+}
+
+sub docker_image_digest {
+    my ($image) = @_;
+    my $out = capture_or_die("docker buildx imagetools inspect $image");
+    my $digest = extract_digest_from_imagetools_output($out);
+    if (not defined $digest) {
+        die "Could not determine digest for $image\n";
+    }
+    return $digest;
+}
+
+sub docker_preflight {
+    run_or_die('docker buildx version >/dev/null');
+
+    my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
+    unless (dockerhub_login_configured($docker_config)) {
+        die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
     }
 
-    validate_version_format($version);
+    return 1;
+}
+
+sub build_only_release {
+    my ($version) = @_;
 
     if (not -f 'Dockerfile') {
-        die 'No Dockerfile found';
+        die "No Dockerfile found\n";
     }
 
+    docker_preflight();
+
+    # Only the version-specific tag is pushed here. Floating tags (vN, latest)
+    # are promoted from the pinned digest by --skip-docker at final
+    # publication, so an unreleased or backport build can never move them.
+    my @targets = ($version);
+
+    say 'Building Docker images for amd64 architecture';
+
+    my $counter = 0;
+    my $total = scalar @targets;
+
+    foreach my $target (@targets) {
+        say "Building $target ($counter/$total)";
+        run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
+        $counter++;
+    }
+
+    $counter = 0;
+
+    say "Pushing Docker images to DockerHub";
+    foreach my $target (@targets) {
+        say "Pushing $target ($counter/$total)";
+        run_or_die "docker push jonasbn/github-action-spellcheck:$target";
+        $counter++;
+    }
+
+    # dockerhub_login_configured only confirms a credential helper or stored
+    # token is present above - a stored token can still be expired. The
+    # authoritative enforcement is the exit-code-checked docker push itself
+    # (run_or_die) plus this post-push registry check, not the preflight.
+    say 'Verifying pushed tags are visible on Docker Hub';
+    foreach my $target (@targets) {
+        run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
+    }
+
+    my $digest = docker_image_digest("jonasbn/github-action-spellcheck:$version");
+    say "Image digest for $version: $digest";
+    say "action.yml image reference: docker://jonasbn/github-action-spellcheck:$version\@$digest";
+
+    return;
+}
+
+sub tag_and_publish_release {
+    my ($version) = @_;
+
     if (not -e '/opt/homebrew/bin/gh') {
-        die 'No gh found';
+        die "No gh found\n";
     }
 
     if (not -f 'action.yml') {
-        die 'No action.yml found';
+        die "No action.yml found\n";
     }
 
     open my $fh, '<', 'action.yml';
@@ -168,69 +282,34 @@ sub main {
 
     my $image_version = action_yml_image_version($action_yml);
 
-    if ($skip_docker) {
-        # --skip-docker releases the action (git tag + GitHub release) while
-        # reusing an already-published image, e.g. action.yml was pinned to
-        # an older version's digest rather than a freshly built one - see
-        # issue #439 for why building a new image per release isn't always
-        # possible to do in that order.
-        if (not defined $image_version) {
-            die "Could not find a jonasbn/github-action-spellcheck image reference in action.yml\n";
-        }
-        if (not action_yml_image_pinned_by_digest($action_yml)) {
-            die "--skip-docker requires action.yml's image to be pinned by digest (no new image is being built for $version)\n";
-        }
-        say "Skipping Docker build/push: action.yml already pins jonasbn/github-action-spellcheck:$image_version by digest";
+    # Reuses an already-published image, e.g. action.yml was pinned to an
+    # older version's digest rather than a freshly built one - see issue
+    # #439 for why building a new image per release isn't always possible
+    # to do in that order.
+    if (not defined $image_version) {
+        die "Could not find a jonasbn/github-action-spellcheck image reference in action.yml\n";
     }
-    elsif (not defined $image_version or $image_version ne $version) {
-        die "Version in action.yml does not match: $version";
+    if (not action_yml_image_pinned_by_digest($action_yml)) {
+        die "--skip-docker requires action.yml's image to be pinned by digest (no new image is being built for $version)\n";
     }
+    say "Skipping Docker build/push: action.yml already pins jonasbn/github-action-spellcheck:$image_version by digest";
 
     say "Releasing version: $version";
 
-    # Fetch tags first: the latest-vs-backport decision below must see every
-    # release across every major, not just whatever this clone last fetched.
     run_or_die('git fetch --tags origin');
+
+    # Promote the floating Docker tags (vN, and latest where this is the
+    # highest release across all majors) from the digest-pinned image, so
+    # they only ever point at an image that is actually being released.
+    docker_preflight();
     my @all_tags = split /\n/, capture_or_die('git tag --list');
-
-    unless ($skip_docker) {
-        my @targets = targets_for($version, @all_tags);
-
-        run_or_die('docker buildx version >/dev/null');
-
-        my $docker_config = $ENV{DOCKER_CONFIG} ? "$ENV{DOCKER_CONFIG}/config.json" : "$ENV{HOME}/.docker/config.json";
-        unless (dockerhub_login_configured($docker_config)) {
-            die "No Docker Hub credentials found in $docker_config — run 'docker login' before releasing.\n";
-        }
-
-        say 'Building Docker images for amd64 architecture';
-
-        my $counter = 0;
-        my $total = scalar @targets;
-
-        foreach my $target (@targets) {
-            say "Building $target ($counter/$total)";
-            run_or_die "docker build --platform linux/amd64 --tag jonasbn/github-action-spellcheck:$target .";
-            $counter++;
-        }
-
-        $counter = 0;
-
-        say "Pushing Docker images to DockerHub";
-        foreach my $target (@targets) {
-            say "Pushing $target ($counter/$total)";
-            run_or_die "docker push jonasbn/github-action-spellcheck:$target";
-            $counter++;
-        }
-
-        # dockerhub_login_configured only confirms a credential helper or stored
-        # token is present above - a stored token can still be expired. The
-        # authoritative enforcement is the exit-code-checked docker push itself
-        # (run_or_die) plus this post-push registry check, not the preflight.
-        say 'Verifying pushed tags are visible on Docker Hub';
-        foreach my $target (@targets) {
-            run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
-        }
+    my @floating_targets = floating_targets_for($version, @all_tags);
+    (my $pinned_image = action_yml_image_reference($action_yml)) =~ s{^docker://}{};
+    foreach my $target (@floating_targets) {
+        run_or_die("docker buildx imagetools create --tag jonasbn/github-action-spellcheck:$target $pinned_image");
+    }
+    foreach my $target (@floating_targets) {
+        run_or_die("docker buildx imagetools inspect jonasbn/github-action-spellcheck:$target >/dev/null");
     }
 
     # Updating the floating major-version tag (v0, v1, ...)
@@ -261,6 +340,26 @@ sub main {
     say 'Creating release on GitHub with auto generated release notes and discussion';
     my $release_target = current_commit();
     run_or_die "gh release create $version --target $release_target --discussion-category 'General' --generate-notes";
+
+    return;
+}
+
+sub main {
+    my (@args) = @_;
+
+    my ($build_only, $skip_docker, @rest) = parse_build_flags(@args);
+    validate_build_mode($build_only, $skip_docker);
+
+    my $version = validate_single_version_arg(@rest);
+
+    validate_version_format($version);
+
+    if ($build_only) {
+        build_only_release($version);
+    }
+    else {
+        tag_and_publish_release($version);
+    }
 
     exit 0;
 }

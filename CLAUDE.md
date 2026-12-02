@@ -126,14 +126,15 @@ Run this with the same Python minor version as the Dockerfile's base image (chec
 - GHCR (CI): uses `GITHUB_TOKEN` — no PAT required, never expires.
 - DockerHub (local): uses your local `docker login` session. Verify it is valid before running `build.pl` (`docker login`).
 
-The Docker image is published via the `docker-build.yml` workflow on push to `master` or on any tag. Tags trigger semver-tagged image builds. The `action.yml` points to a pinned image version (`docker://jonasbn/github-action-spellcheck:0.x.x`) and must be updated manually when releasing a new version.
+The Docker image is published via the `docker-build.yml` workflow on push to `master` or on any tag. Tags trigger semver-tagged image builds. The `action.yml` points to a digest-pinned image reference (`docker://jonasbn/github-action-spellcheck:X.Y.Z@sha256:...`) and must be updated manually when the image's content changes.
 
 **Always use the release-prep skill** (`.claude/skills/release-prep/SKILL.md`) when preparing a release. The skill has `disable-model-invocation: true` — it cannot be called via the Skill tool; follow its steps manually. Key points:
-- Update `action.yml` image tag and all `uses: rojopolis/spellcheck-github-actions@X.Y.Z` references in `README.md`.
-- Do **not** update `@v0` references in `README.md` — these are floating major-version tags and intentionally unpinned.
-- Verify a `CHANGELOG.md` entry exists for the version before proceeding.
-- Open a **PR** for these changes — do not commit directly to `master`.
-- After the PR merges, run `perl scripts/build.pl $VERSION` to tag and push to GitHub and DockerHub.
+- `build.pl` requires exactly one of `--build-only`/`--skip-docker`; there is no flagless mode.
+- Verify a `CHANGELOG.md` entry exists for the version before doing anything else — in particular, before `--build-only`, which already pushes the version-specific image tag to Docker Hub (floating `vN`/`latest` tags are only moved later, by `--skip-docker`).
+- If the Docker image's content is changing (any change to the `Dockerfile`, its apt/pip dependencies, or a file it `COPY`s: `entrypoint.sh`, `requirements.txt`, `constraint.txt`, `spellcheck.yaml`, `pwc.py`, `check_wordlists.py`, `summarize.py`): run `perl scripts/build.pl --build-only $VERSION` *first* — before opening the release-prep PR. It builds and pushes only the version-specific image tag (never `vN` or `latest`), then prints the version's digest. Put that digest into `action.yml`'s `image:` value as part of the PR below. (If the image is unchanged, e.g. a version-number-only release like `1.0.1`, skip this — leave `action.yml`'s `image:` as-is.)
+- Update all `uses: rojopolis/spellcheck-github-actions@X.Y.Z` references in `README.md`. Do **not** update `@v0` references — these are floating major-version tags and intentionally unpinned.
+- Open a **PR** for the `action.yml`/`README.md`/`CHANGELOG.md` changes — do not commit directly to `master`.
+- After the PR merges, run `perl scripts/build.pl --skip-docker $VERSION` to tag and publish the release (promotes the floating Docker tags `vN`/`latest` from the digest-pinned image, moves the floating git tag, pushes git tags, creates the GitHub release). It requires `action.yml`'s image to already be digest-pinned, which both cases above satisfy.
 - Once the release is actually tagged and published (check `gh release list --repo rojopolis/spellcheck-github-actions`), update the wiki's Sunset Schedule Gantt chart (see below).
 
 ### Wiki

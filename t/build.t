@@ -40,6 +40,18 @@ ok(is_new_latest('0.71.0', qw(0.71.0)), 're-releasing the current latest version
 ok(!is_new_latest('1.5.0', qw(0.71.0 1.4.0 2.0.0)), 'a mid-major backport released after a newer major is not latest');
 ok(is_new_latest('2.1.0', qw(0.71.0 1.4.0 2.0.0)), 'a genuinely newer release across three majors is latest');
 
+# floating_targets_for
+is_deeply(
+    [ floating_targets_for('1.0.0', qw(0.71.0 0.70.0 v0)) ],
+    [ 'v1', 'latest' ],
+    'floating targets exclude the version tag; latest included for a new highest release',
+);
+is_deeply(
+    [ floating_targets_for('0.72.0', qw(0.71.0 1.0.0 v0 v1)) ],
+    ['v0'],
+    'floating targets for a backport never include latest',
+);
+
 # targets_for
 is_deeply(
     [ targets_for('1.0.0', qw(0.71.0 0.70.0 v0)) ],
@@ -90,6 +102,43 @@ ok(
     ),
     'a digest-pinned reference in a comment does not count when the active image line is unpinned'
 );
+
+# parse_build_flags
+is_deeply([ parse_build_flags('--build-only', '1.0.0') ], [ 1, 0, '1.0.0' ], 'parses --build-only and leaves the version in @rest');
+is_deeply([ parse_build_flags('--skip-docker', '1.0.0') ], [ 0, 1, '1.0.0' ], 'parses --skip-docker and leaves the version in @rest');
+is_deeply([ parse_build_flags('1.0.0') ], [ 0, 0, '1.0.0' ], 'no flags leaves both false and the version untouched');
+eval { parse_build_flags('--skip-dcoker', '1.0.0') };
+like($@, qr/Unknown flag/, 'an unrecognized --flag dies instead of being parsed as the version');
+
+# validate_build_mode
+is(validate_build_mode(1, 0), 1, 'build-only alone is valid');
+is(validate_build_mode(0, 1), 1, 'skip-docker alone is valid');
+eval { validate_build_mode(1, 1) };
+like($@, qr/exactly one/, 'both flags together dies');
+eval { validate_build_mode(0, 0) };
+like($@, qr/retired/, 'no flags dies, naming the retired default mode');
+
+# validate_single_version_arg
+is(validate_single_version_arg('1.0.0'), '1.0.0', 'a single version argument is accepted');
+eval { validate_single_version_arg() };
+like($@, qr/Usage/, 'no version argument dies with Usage');
+eval { validate_single_version_arg('1.0.0', '1.0.1') };
+like($@, qr/extra argument/, 'a second positional argument dies instead of being silently dropped');
+
+# extract_digest_from_imagetools_output
+my $digest_a = 'sha256:' . ('a' x 64);
+my $digest_b = 'sha256:' . ('b' x 64);
+is(
+    extract_digest_from_imagetools_output("Name:      docker.io/jonasbn/github-action-spellcheck:1.0.0\nMediaType: application/vnd.docker.distribution.manifest.v2+json\nDigest:    $digest_a\n"),
+    $digest_a,
+    'extracts the top-level Digest line'
+);
+is(
+    extract_digest_from_imagetools_output("Digest:    $digest_a\n\nConfig:\n  Digest: $digest_b\n"),
+    $digest_a,
+    'an indented Digest line under a nested section (e.g. Config) is not mistaken for the top-level one'
+);
+is(extract_digest_from_imagetools_output("Name: x\nMediaType: y\n"), undef, 'returns undef when there is no Digest line');
 
 # run_or_die
 is(run_or_die('true'), 1, 'run_or_die returns true on success');
