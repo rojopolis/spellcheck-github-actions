@@ -6,27 +6,39 @@ disable-model-invocation: true
 
 Args: VERSION (e.g. 0.61.0)
 
+`build.pl` requires exactly one of `--build-only` or `--skip-docker` — there is no flagless mode. Which one applies, and when, depends on whether this release changes the Docker image's content:
+
 Steps:
 
-1. Update `action.yml` — change the `image:` value to:
-   `docker://jonasbn/github-action-spellcheck:$VERSION`
+1. Decide whether this release changes the Docker image's content (a Dockerfile/dependency change) or is action-metadata-only (e.g. a version-number-only release like `1.0.1`).
 
-2. Update `README.md` - change the referenced use in the various configuration examples to match the new version:
+2. If the image is changing, run this now, **before** touching `action.yml` — `action.yml` can only be digest-pinned once the new image has actually been built and pushed:
+   ```bash
+   perl scripts/build.pl --build-only $VERSION
+   ```
+   This builds and pushes the Docker image (and the floating major tag / `latest` where applicable), then prints the new image's digest and the exact `action.yml` image reference to use. If the image is unchanged, skip this step — `action.yml` keeps whatever digest-pinned reference it already has.
+
+3. Update `action.yml`:
+   - Image changing: set `image:` to the `docker://jonasbn/github-action-spellcheck:$VERSION@sha256:...` reference step 2 printed.
+   - Image unchanged: leave `action.yml`'s `image:` value untouched (it may still reference an older version's digest — that's expected; see the `1.0.1` release for precedent).
+
+4. Update `README.md` - change the referenced use in the various configuration examples to match the new version:
    `uses: rojopolis/spellcheck-github-actions@$VERSION`
 
-3. Check `CHANGELOG.md` for an entry matching `$VERSION`. If none exists, warn and stop — ask the user to add a changelog entry before continuing.
+5. Check `CHANGELOG.md` for an entry matching `$VERSION`. If none exists, warn and stop — ask the user to add a changelog entry before continuing.
 
-4. Create a PR for the changes to `action.yml`, `README.md`, and the new changelog entry in `CHANGELOG.md`. Wait for the PR to be merged before proceeding.
+6. Create a PR for the changes to `action.yml` (if changed), `README.md`, and the new changelog entry in `CHANGELOG.md`. Wait for the PR to be merged before proceeding.
 
-5. On merge:
+7. On merge, tag and publish the release:
    ```bash
-   perl scripts/build.pl $VERSION
+   perl scripts/build.pl --skip-docker $VERSION
    ```
+   This never builds or pushes a Docker image — it requires `action.yml`'s image to already be digest-pinned (true in both cases above), then moves the floating major tag, pushes git tags, and creates the GitHub release.
 
-6. Check the return value of the build script. If it fails, show the error and stop. The build script does the tagging and pushing to GitHub and Docker Hub.
+8. Check the return value of the build script. If it fails, show the error and stop.
 
-   As of `1.0.0`, the script fails loudly (non-zero exit, clear message) instead of silently continuing: every Docker/git/gh command's exit status is checked, and it preflight-checks that Docker Hub credentials are configured (and Buildx is available) before building, and verifies each pushed tag is actually visible on Docker Hub afterward.
+   As of `1.0.0`, the script fails loudly (non-zero exit, clear message) instead of silently continuing: every Docker/git/gh command's exit status is checked, and `--build-only` preflight-checks that Docker Hub credentials are configured (and Buildx is available) before building, and verifies each pushed tag is actually visible on Docker Hub afterward.
 
    The floating tag it moves is derived from `$VERSION`'s major (`v0` for `0.x.x`, `v1` for `1.x.x`, …) rather than hardcoded to `v0`, and each major's floating tag moves independently — so releasing a security backport to an older major after a newer major exists only moves that older major's tag. `latest` only moves if `$VERSION` is the highest version released across all majors, so a backport can never regress `latest`.
 
-7. Confirm the tag was pushed
+9. Confirm the tag was pushed

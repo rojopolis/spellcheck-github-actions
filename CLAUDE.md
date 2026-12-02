@@ -133,7 +133,9 @@ The Docker image is published via the `docker-build.yml` workflow on push to `ma
 - Do **not** update `@v0` references in `README.md` — these are floating major-version tags and intentionally unpinned.
 - Verify a `CHANGELOG.md` entry exists for the version before proceeding.
 - Open a **PR** for these changes — do not commit directly to `master`.
-- After the PR merges, run `perl scripts/build.pl $VERSION` to tag and push to GitHub and DockerHub.
+- After the PR merges, run `build.pl` — it requires exactly one of `--build-only`/`--skip-docker`; there is no flagless mode:
+  - Docker image content unchanged from the currently-pinned one (e.g. a version-number-only release like `1.0.1`): run `perl scripts/build.pl --skip-docker $VERSION` directly — `action.yml` already has a valid digest-pinned reference.
+  - Docker image is changing: first run `perl scripts/build.pl --build-only $VERSION` to build and push the image and print its digest; put that digest into `action.yml` in the normal release-prep PR; once that PR merges, run `perl scripts/build.pl --skip-docker $VERSION`.
 - Once the release is actually tagged and published (check `gh release list --repo rojopolis/spellcheck-github-actions`), update the wiki's Sunset Schedule Gantt chart (see below).
 
 ### Wiki
