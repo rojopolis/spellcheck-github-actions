@@ -1,5 +1,18 @@
 # Change Log for spellcheck-github-actions
 
+## `1.0.2`, 2026-12-16, security release, update recommended
+
+- Bumped the core component **PySpelling** from `2.14` to `2.14.1` via PR [#450](https://github.com/rojopolis/spellcheck-github-actions/pull/450). It fixes the HTML and XML filters, which dropped some text from the spellcheck. **This can make a passing workflow start failing:** for example, text following a `<script>` or `<style>` block inside the same element is now checked. See the [release notes for PySpelling 2.14.1](https://github.com/facelessuser/pyspelling/releases/tag/2.14.1).
+
+- PySpelling `2.14.1` requires newer versions of two of its dependencies, which together with `bracex` address security advisories, mostly denial of service issues:
+  - `soupsieve` `4.1` to `4.1.5`: [`GHSA-98qm-p6jx-5wj2`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-98qm-p6jx-5wj2) and [`GHSA-gcq2-p324-qj2v`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-gcq2-p324-qj2v) (high), [`GHSA-624v-2mmw-6jvq`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-624v-2mmw-6jvq) and [`GHSA-6c29-59v4-26r3`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-6c29-59v4-26r3) (medium), [`GHSA-3f94-v2f2-4x3g`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-3f94-v2f2-4x3g) and [`GHSA-crc3-r666-fwc8`](https://github.com/facelessuser/soupsieve/security/advisories/GHSA-crc3-r666-fwc8) (low).
+  - `wcmatch` `11.2` to `13.0.1`: [`GHSA-5fhc-4v76-7q52`](https://github.com/facelessuser/wcmatch/security/advisories/GHSA-5fhc-4v76-7q52), [`GHSA-pr9p-wrrx-w388`](https://github.com/facelessuser/wcmatch/security/advisories/GHSA-pr9p-wrrx-w388) and [`GHSA-q36h-9cxh-6vvp`](https://github.com/facelessuser/wcmatch/security/advisories/GHSA-q36h-9cxh-6vvp) (medium). This is a major version bump; the `sources:` glob patterns tested matched the same files before and after.
+  - `bracex` `3.2` to `3.3`: [`GHSA-pp9p-82pw-f8cj`](https://github.com/facelessuser/bracex/security/advisories/GHSA-pp9p-82pw-f8cj) (high).
+
+- Docker image updated to Python 3.14.11-slim-trixie via PR [#447](https://github.com/rojopolis/spellcheck-github-actions/pull/447) from Dependabot, with the corresponding Dockerfile comment update in PR [#449](https://github.com/rojopolis/spellcheck-github-actions/pull/449). Python 3.14.11 includes security fixes, among them an update of the bundled `libexpat` to `2.11.0`, see the [Python 3.14.11 release notes](https://www.python.org/downloads/release/python-31411/).
+
+- Repository maintenance, with no effect on users of the action: the repository's own spellcheck was fixed via pull requests [#448](https://github.com/rojopolis/spellcheck-github-actions/pull/448) and [#451](https://github.com/rojopolis/spellcheck-github-actions/pull/451), and the release script `scripts/build.pl` was split into a `--build-only` and a `--skip-docker` phase via pull requests [#441](https://github.com/rojopolis/spellcheck-github-actions/pull/441) and [#445](https://github.com/rojopolis/spellcheck-github-actions/pull/445).
+
 ## `1.0.1`, 2026-12-01, bug fix release, update recommended
 
 - Pinned the Docker image referenced in `action.yml` by digest (`jonasbn/github-action-spellcheck:1.0.0@sha256:18d7bd36dc8c7dfa4108de91fd3d6af0710f92d40184e51bed3e18866909275a`), so tools like [GitHub Actions lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) can verify the action's container image did not change between runs. The underlying image is unchanged from `1.0.0`. Reported by @martincostello via issue [#437](https://github.com/rojopolis/spellcheck-github-actions/issues/437).
